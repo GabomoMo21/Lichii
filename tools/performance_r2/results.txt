@@ -1,0 +1,7 @@
+PASS: 20000 eviction comparisons; 1050960 usage queries; 400000 bitmap comparisons
+evict 100/20000 us (old/new): 1392.2/54.8222 1364.48/40.4477 1351.75/48.2004 
+evict 1000/20000 us (old/new): 1346.4/87.5095 1407.8/69.1347 1297.45/71.6799 
+evict 5000/20000 us (old/new): 1288.4/433.197 1303.82/415.788 1322.2/424.171 
+evict 15000/20000 us (old/new): 2172.56/1461.01 1321.69/1317.01 1321.45/1312.76 
+usage sparse disjoint 64 MiB us (old/new): 4.98639/0.00055035
+PASS: 20000 eviction comparisons; 1050960 usage queries; 400000 bitmap comparisons

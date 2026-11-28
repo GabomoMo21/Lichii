@@ -1,0 +1,33 @@
+PRUEBA A/B - LICHII BUILD 410 / R2
+Este paquete de codigo fuente incluye un workflow para generar un binario Windows.
+La compilacion en GitHub Actions y las pruebas con juegos no se han ejecutado aqui.
+No es una build certificada a 60 FPS.
+
+1. Crea un repositorio privado vacio en GitHub. Sube este arbol de archivos (incluidos los ocultos).
+   En PowerShell, dentro de esta carpeta (requiere Git, no requiere compilador):
+   git init -b main
+   git add .
+   git commit -m "Lichii build 410 R2"
+   git remote add origin https://github.com/TU_USUARIO/TU_REPO.git
+   git push -u origin main
+2. En GitHub > Actions > Lichii R2 - Windows build and tests > Run workflow.
+   El workflow comprueba la compilacion y tests antes de empaquetar la version Release ThinLTO.
+   No crea releases publicas ni instala programas en tu PC. Las cuotas de Actions dependen de tu plan.
+   Si falla, envia el registro del paso fallido. Si pasa, descarga el artefacto Lichii-R2-Windows-x86_64-...
+3. Extrae el artefacto en una carpeta distinta a la original. Respeta la licencia del proyecto.
+   Conserva respaldo de tus partidas y configuracion. No compartas claves ni juegos.
+4. En ambas builds usa el mismo juego, actualizacion, recorrido, resolucion, Vulkan y ajustes.
+   Desactiva la generacion de fotogramas para medir FPS reales. No desbloquees el limite de un juego
+   de 30 FPS sin comprobar que su velocidad de simulacion sea correcta. Mantener cache de shaders
+   activa y usa Precompile All Shaders en ambas builds si esta disponible; espera a que termine.
+5. Copia MEDIR_RENDIMIENTO.bat junto a lichii.exe en la build original y en la R2.
+   Ejecuta modo 1, juega la misma escena durante al menos dos minutos despues de calentar la cache.
+   Guarda el log de Lichii despues de cerrar cada prueba (desde la carpeta de datos/log).
+   Ejecuta de nuevo ambas builds con modo 2 si se necesitan perfiles de CPU/GPU.
+6. Con Python, ejecuta: python analizar_log.py ruta_al_log --skip 2
+   Elimina del analisis dos ventanas iniciales, no garantiza que toda la carga haya terminado.
+   Repite tres veces cada prueba, idealmente alternando A/B. No mezcles cache fria y caliente.
+   Envia hardware.txt y los logs, sin datos privados. Revisa y borra rutas/nombres si lo necesitas.
+7. Compara FPS promedio, P95/P99, frames >33 y >100 ms, fallos graficos y estabilidad.
+   La meta es ~60 FPS reales en juegos con modo 60 FPS, P95 cercano a 20 ms y pocos tirones;
+   una mejora sintetica no demuestra que un juego alcance esos numeros.

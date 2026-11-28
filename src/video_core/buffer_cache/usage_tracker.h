@@ -87,17 +87,24 @@ public:
         if (page_end < page || page_end >= pages.size()) {
             return false;
         }
-        if (IsPageUsed(page, offset, size)) {
+        // Reset clears the entire set extent, and Track never sets words outside it.
+        // Keep both original boundary tests (including same-page conservative checks).
+        if (set_end == 0 || page_end < set_begin || page >= set_end) {
+            return false;
+        }
+        if (page >= set_begin && IsPageUsed(page, offset, size)) {
             return true;
         }
-        for (size_t i = page + 1; i < page_end; i++) {
+        const size_t interior_end = (std::min)(page_end, set_end);
+        for (size_t i = (std::max)(page + 1, set_begin); i < interior_end; ++i) {
             if (pages[i] != 0) {
                 return true;
             }
         }
         const size_t offset_end = offset + size;
         const size_t offset_end_page_aligned = Common::AlignDown(offset_end, BUFFER_PAGE_BYTES);
-        return IsPageUsed(page_end, offset_end_page_aligned, offset_end - offset_end_page_aligned);
+        return page_end < set_end &&
+               IsPageUsed(page_end, offset_end_page_aligned, offset_end - offset_end_page_aligned);
     }
 
     [[nodiscard]] std::span<const u64> Pages() const noexcept {

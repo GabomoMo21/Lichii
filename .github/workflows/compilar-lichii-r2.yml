@@ -1,0 +1,240 @@
+name: Lichii R2 - Windows build and tests
+'on':
+  push:
+    branches: [performance-r2-12400f]
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: write
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 1G
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - name: Check out source
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      with:
+        persist-credentials: false
+    - name: Set up MSVC
+      uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+    - name: Install LLVM
+      shell: pwsh
+      run: ./tools/windows/install-llvm.ps1
+    - name: Install Qt
+      uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+      with:
+        version: 6.8.3
+        host: windows
+        target: desktop
+        arch: win64_msvc2022_64
+        modules: qtcharts qtimageformats
+        cache: true
+    - name: Install ccache
+      shell: pwsh
+      run: |
+        $zip = Join-Path $env:RUNNER_TEMP 'ccache.zip'
+        Invoke-WebRequest -OutFile $zip https://github.com/ccache/ccache/releases/download/v4.14.2/ccache-4.14.2-windows-x86_64.zip
+        if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne '6993ce645e53192cec592ee23186200b574ac4c59097ecde8d9cfd681b47ae84') {
+            throw 'ccache checksum mismatch'
+        }
+        Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+        Join-Path $env:RUNNER_TEMP 'ccache-4.14.2-windows-x86_64' | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+    - name: Install Vulkan SDK
+      shell: pwsh
+      run: ./tools/windows/install-vulkan-sdk.ps1
+    - name: Restore dependencies and compiler objects
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+      with:
+        path: |
+          .cache/cpm
+          .ccache
+        key: lichii-r2-test-${{ runner.os }}-${{ github.sha }}
+        restore-keys: lichii-r2-test-${{ runner.os }}-
+      id: cache
+    - name: Configure production and tests
+      run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=$LLVM_ROOT/bin/clang-cl.exe" "-DCMAKE_CXX_COMPILER=$LLVM_ROOT/bin/clang-cl.exe" "-DCMAKE_LINKER=$LLVM_ROOT/bin/lld-link.exe"
+        "-DCMAKE_AR=$LLVM_ROOT/bin/llvm-lib.exe" "-DCMAKE_C_FLAGS=-DWIN32 -D_WINDOWS -DNOMINMAX" "-DCMAKE_CXX_FLAGS=-DWIN32 -D_WINDOWS -EHsc -DNOMINMAX" -DENABLE_WERROR=ON -DBUILD_TESTING=ON -DLICHII_TESTS=ON
+        -DENABLE_QT=ON -DENABLE_QT_TRANSLATION=ON -DLICHII_CMD=ON -DLICHII_ROOM=OFF -DLICHII_ROOM_STANDALONE=OFF -DLICHII_USE_BUNDLED_QT=OFF -DLICHII_USE_BUNDLED_SDL3=ON -DENABLE_UPDATE_CHECKER=ON -DUSE_DISCORD_PRESENCE=OFF
+        -DUSE_CCACHE=ON
+    - name: Build production and tests
+      env:
+        CCACHE_COMPILERCHECK: string:${{ hashFiles('tools/windows/install-llvm.ps1') }}
+      run: |
+        ccache --zero-stats
+        start=$(date +%s)
+        cmake --build build --parallel
+        ccache --show-stats -v
+        ccache --evict-older-than "$(( $(date +%s) - start + 60 ))s"
+    - name: Check lichii.exe does not import nxformat.dll
+      run: |
+        imports=$("$LLVM_ROOT/bin/llvm-readobj" --coff-imports build/bin/lichii.exe |
+          awk '/^(Import|DelayImport) {/ { kind = $1 } /^  Name:/ { print kind, $2 }')
+        echo "$imports"
+        if grep -qi ' nxformat.dll$' <<< "$imports"; then
+          echo "::error::lichii.exe imports nxformat.dll; nxformat must be linked statically"
+          exit 1
+        fi
+    - name: Check the shipped programs carry a version resource
+      run: |
+        for exe in lichii eden-cli lichii-updater; do
+          if ! grep -q 'Type: VERSIONINFO' <<< "$("$LLVM_ROOT/bin/llvm-readobj" --coff-resources "build/bin/$exe.exe")"; then
+            echo "::error::$exe.exe has no version resource"
+            exit 1
+          fi
+        done
+    - name: Run tests
+      run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$NUMBER_OF_PROCESSORS"
+    - name: Save CPM and compiler cache
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+      if: steps.cache.outputs.cache-hit != 'true' && !cancelled()
+      with:
+        path: |-
+          .cache/cpm
+          .ccache
+        key: lichii-r2-test-${{ runner.os }}-${{ github.sha }}
+  release:
+    needs: test
+    runs-on: windows-2022
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 3000M
+      CCACHE_COMPILERCHECK: content
+    steps:
+    - name: Check out source
+      uses: actions/checkout@v5
+      with:
+        persist-credentials: false
+    - name: Set up MSVC
+      uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+    - name: Install LLVM on Windows
+      shell: pwsh
+      run: ./tools/windows/install-llvm.ps1
+    - name: Install Qt on Windows
+      uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06
+      with:
+        version: 6.8.3
+        host: windows
+        target: desktop
+        arch: win64_msvc2022_64
+        modules: qtcharts qtimageformats
+        cache: true
+    - name: Install ccache on Windows
+      shell: pwsh
+      run: |
+        $zip = Join-Path $env:RUNNER_TEMP 'ccache.zip'
+        Invoke-WebRequest -OutFile $zip https://github.com/ccache/ccache/releases/download/v4.14.2/ccache-4.14.2-windows-x86_64.zip
+        if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne '6993ce645e53192cec592ee23186200b574ac4c59097ecde8d9cfd681b47ae84') {
+            throw 'ccache checksum mismatch'
+        }
+        Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+        Join-Path $env:RUNNER_TEMP 'ccache-4.14.2-windows-x86_64' | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+    - name: Install Vulkan SDK on Windows
+      shell: pwsh
+      run: ./tools/windows/install-vulkan-sdk.ps1
+    - name: Verify Vulkan tools on Windows
+      shell: pwsh
+      run: glslangValidator --version
+    - name: Restore CPM downloads
+      id: cpm-cache
+      uses: actions/cache/restore@v5
+      with:
+        path: .cache/cpm
+        key: lichii-r2-release-cpm-${{ runner.os }}-${{ github.sha }}
+        restore-keys: |
+          lichii-r2-release-cpm-${{ runner.os }}-
+    - name: Restore compiler objects
+      id: compiler-cache
+      uses: actions/cache/restore@v5
+      with:
+        path: |-
+          .ccache
+          .lto-cache
+        key: lichii-r2-release-obj-${{ runner.os }}-${{ github.sha }}-${{ github.run_id }}
+        restore-keys: lichii-r2-release-obj-${{ runner.os }}-
+    - name: Configure Windows
+      shell: bash
+      run: |
+        set -euo pipefail
+        flags="-DWIN32 -D_WINDOWS -DNOMINMAX -flto=thin"
+        # The ThinLTO backend runs at link time, which ccache doesn't cover; lld caches each
+        # module's native code, so a link only recompiles the modules that changed. One build's
+        # entries take 1.3 GB.
+        lto_cache="/lldltocache:$(cygpath -m "$PWD/.lto-cache") /lldltocachepolicy:cache_size_bytes=1500m"
+        cmake -S . -B build/release -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DBUILD_TESTING=OFF \
+          -DLICHII_TESTS=OFF \
+          -DLICHII_CMD=ON \
+          -DLICHII_ROOM=OFF \
+          -DLICHII_ROOM_STANDALONE=OFF \
+          -DLICHII_USE_BUNDLED_QT=OFF \
+          -DENABLE_FLYHIGH=ON \
+          -DENABLE_QT_TRANSLATION=ON \
+          -DLICHII_USE_BUNDLED_SDL3=ON \
+          -DENABLE_UPDATE_CHECKER=OFF \
+          -DLICHII_BUILD_TAG= \
+          -DLICHII_USE_PENDING_RELEASE_NOTES=OFF \
+          -DLICHII_BUILD_PLATFORM=windows-x86_64 \
+          -DUSE_DISCORD_PRESENCE=OFF \
+          -DUSE_CCACHE=ON \
+          "-DCMAKE_C_COMPILER=$LLVM_ROOT/bin/clang-cl.exe" \
+          "-DCMAKE_CXX_COMPILER=$LLVM_ROOT/bin/clang-cl.exe" \
+          "-DCMAKE_LINKER=$LLVM_ROOT/bin/lld-link.exe" \
+          "-DCMAKE_AR=$LLVM_ROOT/bin/llvm-lib.exe" \
+          -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded \
+          "-DCMAKE_EXE_LINKER_FLAGS=/DEBUG:FULL /OPT:REF /OPT:ICF $lto_cache" \
+          "-DCMAKE_C_FLAGS=$flags" \
+          "-DCMAKE_CXX_FLAGS=-EHsc $flags"
+    - name: Build
+      shell: bash
+      run: |
+        set -euo pipefail
+        cmake --build build/release --target lichii lichii-cmd --parallel
+    - name: Package Windows binary
+      shell: pwsh
+      run: |
+        foreach ($file in 'lichii.exe', 'eden-cli.exe', 'flyhigh.dll', 'licenses/flyhigh/LICENSE', 'licenses/flyhigh/NOTICE') {
+          if (-not (Test-Path "build/release/bin/$file" -PathType Leaf)) {
+            throw "build/release/bin/$file was not produced"
+          }
+        }
+        # Symbols ship as their own artifact, not in the release zip.
+        New-Item -ItemType Directory -Force build/release/symbols | Out-Null
+        Move-Item build/release/bin/*.pdb build/release/symbols/
+        windeployqt --release --no-translations build/release/bin/lichii.exe
+        if ($LASTEXITCODE -ne 0) { throw "windeployqt failed" }
+        Copy-Item LICENSE.txt build/release/bin/LICENSE-source.txt
+        Copy-Item NOTAS_OPTIMIZACION.txt build/release/bin/NOTAS_OPTIMIZACION.txt
+        Copy-Item MEDIR_RENDIMIENTO.bat, GUIA_PRUEBA.txt, analizar_log.py build/release/bin/
+        if (Get-ChildItem -Recurse build/release/bin -Filter 'GFSDK_*') {
+          throw 'build/release/bin holds Nsight Aftermath files, which must not ship'
+        }
+        $excluded = 'flyhighfg.bin', 'flyhighfg.json', 'graph.json', 'models.json', 'WEIGHTS_LICENSE.md'
+        $unshippable = Get-ChildItem -Recurse -File build/release/bin | Where-Object { $_.Name -in $excluded }
+        if ($unshippable) {
+          throw "build/release/bin holds FlyHigh model files, which must not ship: $($unshippable.FullName -join ', ')"
+        }
+    - name: Record executable checksum
+      shell: pwsh
+      run: |
+        $hash = (Get-FileHash build/release/bin/lichii.exe -Algorithm SHA256).Hash
+        "$hash  lichii.exe" | Out-File -Encoding ascii build/release/bin/SHA256-lichii.txt
+        "Commit: $env:GITHUB_SHA" | Out-File -Encoding ascii build/release/bin/BUILD-COMMIT.txt
+    - name: Upload Windows binary
+      uses: actions/upload-artifact@v7
+      with:
+        name: Lichii-R2-Windows-x86_64-${{ github.sha }}
+        path: build/release/bin/
+        if-no-files-found: error
+        retention-days: 7

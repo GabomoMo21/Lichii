@@ -209,3 +209,34 @@ TEST_CASE("Usage tracker resets leave every word as a fresh tracker's",
         }
     }
 }
+
+TEST_CASE("Usage tracker bounds preserve conservative original upload checks",
+          "[video_core][usage_tracker]") {
+    constexpr u64 Size = 4096 * 256;
+    VideoCommon::UsageTracker tracker{Size};
+    std::mt19937_64 rng{410};
+    const auto original_query = [&](u64 offset, u64 size) {
+        const auto pages = tracker.Pages();
+        const u64 page = offset / 4096;
+        const u64 end = (offset + size) / 4096;
+        if (end < page || end >= pages.size()) return false;
+        const auto used = [&](u64 p, u64 start, u64 bytes) {
+            if (bytes == 0) return false;
+            const u64 first = start / 64;
+            const u64 last = (start + (std::min)(bytes, 4096 - start) - 1) / 64;
+            return (pages[p] & ((~u64{0} >> (63 - last + first)) << first)) != 0;
+        };
+        if (used(page, offset % 4096, size)) return true;
+        for (u64 i = page + 1; i < end; ++i) {
+            if (pages[i] != 0) return true;
+        }
+        return used(end, 0, (offset + size) % 4096);
+    };
+    for (size_t i = 0; i < 20000; ++i) {
+        if (i % 13 == 0) tracker.Reset();
+        else if (i % 3 == 0) tracker.Track(rng() % Size, rng() % 4097);
+        const u64 offset = rng() % (Size + 8192);
+        const u64 length = i % 7 == 0 ? 0 : rng() % (Size + 1);
+        REQUIRE(tracker.IsUsed(offset, length) == original_query(offset, length));
+    }
+}

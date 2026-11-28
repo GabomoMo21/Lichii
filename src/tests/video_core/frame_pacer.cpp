@@ -68,9 +68,24 @@ TEST_CASE("A late present goes at once and restarts the schedule", "[frame_pacer
         std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / 60.0));
     REQUIRE(pacer.Next(Start, 60.0, 1) == Start + interval);
     const auto late = Start + std::chrono::seconds{1};
-    // 60 FPS restarts once six frames are late.
-    for (int frame = 0; frame < 6; ++frame) {
-        REQUIRE_FALSE(pacer.Next(late, 60.0, 1));
-    }
+    // A missed whole slot restarts immediately, even during the first few frames.
+    REQUIRE_FALSE(pacer.Next(late, 60.0, 1));
     REQUIRE(pacer.Next(late, 60.0, 1) == late + interval);
+}
+
+TEST_CASE("Minor late presents keep the original pacing phase", "[frame_pacer]") {
+    FramePacer pacer;
+    const auto interval = std::chrono::duration_cast<Clock::duration>(
+        std::chrono::duration<double>(1.0 / 60.0));
+    REQUIRE(pacer.Next(Start, 60.0, 1) == Start + interval);
+    const auto late = Start + 2 * interval + std::chrono::milliseconds{1};
+    REQUIRE_FALSE(pacer.Next(late, 60.0, 1));
+    REQUIRE(pacer.Next(late, 60.0, 1) == Start + 3 * interval);
+}
+
+TEST_CASE("Invalid pacing inputs do not divide by zero", "[frame_pacer]") {
+    FramePacer pacer;
+    REQUIRE_FALSE(pacer.Next(Start, 0.0, 1));
+    REQUIRE_FALSE(pacer.Next(Start, 60.0, 0));
+    REQUIRE(pacer.Next(Start, 60.0, 1));
 }

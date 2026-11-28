@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <random>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 
@@ -78,4 +79,22 @@ TEST_CASE("The prebuild waits for the load's driver cache saves where reads race
     // reads it crashes the driver, so the save would have to be skipped
     REQUIRE_FALSE(PrebuildStartsWithBootBuilds(false, true));
     REQUIRE_FALSE(PrebuildStartsWithBootBuilds(true, true));
+}
+
+TEST_CASE("Partial pipeline eviction matches stable full ordering", "[video_core][pipeline_eviction]") {
+    std::mt19937_64 rng{410};
+    for (size_t trial = 0; trial < 3000; ++trial) {
+        std::vector<u64> ages(rng() % 513);
+        for (auto& age : ages) {
+            age = rng() % 37; // many ties across the cutoff
+        }
+        const size_t built = ages.size() + rng() % 100;
+        const size_t kept = rng() % (built + 2);
+        std::vector<size_t> expected(ages.size());
+        std::iota(expected.begin(), expected.end(), size_t{0});
+        std::stable_sort(expected.begin(), expected.end(),
+                         [&](size_t a, size_t b) { return ages[a] < ages[b]; });
+        expected.resize(built > kept ? (std::min)(built - kept, ages.size()) : 0);
+        REQUIRE(PipelinesToEvict(ages, built, kept) == expected);
+    }
 }

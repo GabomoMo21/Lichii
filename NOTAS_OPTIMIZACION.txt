@@ -1,0 +1,18 @@
+Build 410 experimental; no compilada completamente ni probada en juegos.
+Cambios: interprete de handles de texturas, recuperacion de frame pacing y pruebas.
+Las pruebas aisladas pasaron (200000 comparaciones diferenciales y 600 casos de slots; pacing: 16 combinaciones). No equivale a una mejora medida de FPS.
+Consulte docs/Build.md y .github/workflows/build-check.yml para compilar en Windows.
+
+REVISION 2 (experimental)
+- Uso de memoria: limita la consulta a la extension de palabras marcada. Conserva los dos chequeos de borde originales, incluso el conservador dentro de una misma pagina. No elimina barreras ni cambia las decisiones de reordenamiento de subidas.
+- Eviccion de pipelines: seleccion parcial si se retira hasta un cuarto de los candidatos; desempata por indice para preservar exactamente el orden estable original. En otros casos conserva stable_sort.
+- Pruebas standalone: 20000 selecciones, 1050960 consultas y 400000 comparaciones de bitmaps; GCC y Clang ASan/UBSan. Solo se sustituye el encabezado de logging por un shim de prueba (errores abortan). No es una compilacion del emulador completo. Pruebas Catch2 agregadas, aun no ejecutadas.
+- Microbenchmark sintetico: tools/performance_r2/results.txt. No extrapolar a FPS. El chequeo de eviccion se ejecuta cada 600 frames; no mejora necesariamente los FPS promedio.
+- Compilar: powershell -ExecutionPolicy Bypass -File .\COMPILAR_WINDOWS.ps1 -RunTests
+  Solo descargar/configurar: agregar -ConfigureOnly. Requiere las herramientas y Qt ya instaladas. Script no probado en Windows. Usa build-r2 separado.
+- Pruebas aisladas reproducibles desde la raiz (Linux, GCC):
+  g++ -std=c++20 -O3 -Itools/performance_r2/shim -Isrc tools/performance_r2/check.cpp -o /tmp/lichii-check
+  /tmp/lichii-check bench
+  clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -Itools/performance_r2/shim -Isrc tools/performance_r2/check.cpp -o /tmp/lichii-check-san
+  /tmp/lichii-check-san
+- Pendiente: compilacion completa y pruebas A/B bajo Windows con los juegos del usuario. No se garantiza 60 FPS.

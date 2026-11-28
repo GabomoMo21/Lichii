@@ -65,10 +65,28 @@ inline std::vector<size_t> PipelinesToEvict(std::span<const u64> last_uses, size
     if (built <= kept) {
         return {};
     }
+    const size_t count = std::min(built - kept, last_uses.size());
+    if (count == 0) {
+        return {};
+    }
     std::vector<size_t> order(last_uses.size());
     std::iota(order.begin(), order.end(), size_t{0});
-    std::ranges::stable_sort(order, [&](size_t a, size_t b) { return last_uses[a] < last_uses[b]; });
-    order.resize(std::min(built - kept, order.size()));
+    if (count <= order.size() / 4) {
+        // Only the selected prefix needs to be sorted. Break ties by original index to
+        // reproduce the stable ordering, including when the cutoff splits equal ages.
+        const auto older = [&](size_t a, size_t b) {
+            return last_uses[a] < last_uses[b] ||
+                   (last_uses[a] == last_uses[b] && a < b);
+        };
+        auto middle = order.begin() + count;
+        std::nth_element(order.begin(), middle, order.end(), older);
+        std::sort(order.begin(), middle, older);
+    } else {
+        std::ranges::stable_sort(order, [&](size_t a, size_t b) {
+            return last_uses[a] < last_uses[b];
+        });
+    }
+    order.resize(count);
     return order;
 }
 
